@@ -1,3 +1,5 @@
+use crate::datatypes::CC;
+
 /// A struct representation of the registers of the GameBoy's CPU.
 pub struct Registers {
     pub a: u8,
@@ -95,6 +97,26 @@ impl Default for FlagsRegister {
             subtract: false,
             half_carry: false,
             carry: false,
+        }
+    }
+}
+
+impl FlagsRegister {
+    /**
+     * Checks whether the given condition code is true.
+     *
+     * | Parameter        | Explanation                          |
+     * | ---------------- | ------------------------------------ |
+     * | `condition_code` | The code for the condition to check. |
+     *
+     * Returns `bool`: The state of the given condition.
+     */
+    pub fn check_condition_code(self, condition_code: CC) -> bool {
+        match condition_code {
+            CC::Z => self.zero,
+            CC::NZ => !self.zero,
+            CC::C => self.carry,
+            CC::NC => !self.carry,
         }
     }
 }

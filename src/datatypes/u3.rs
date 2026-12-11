@@ -1,5 +1,5 @@
 /// u3 datatype which represents a bit index for u8 values.
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct U3 {
     pub value: [bool; 3]
 }

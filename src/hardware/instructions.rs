@@ -1,6 +1,9 @@
-use crate::datatypes::U3;
+use std::mem::discriminant;
+use crate::datatypes::{U3, CC};
 use super::cpu::{TargetRegister, CPU};
 
+const R8: [TargetRegister; 7] = [TargetRegister::A, TargetRegister::B, TargetRegister::C, TargetRegister::D, TargetRegister::E, TargetRegister::H, TargetRegister::L];
+const R16: [TargetRegister; 3] = [TargetRegister::BC, TargetRegister::DE, TargetRegister::HL];
 impl CPU {
     //-------------------INSTRUCTION FUNCTIONALITY START-------------------
     /**
@@ -10,7 +13,11 @@ impl CPU {
      * | --------- | ----------------------------------------------------------------------------- |
      * | `target`  | The target data to add to the `A` register. Accepts `r8`, `HLAsPointer`, `n8` |
      */
-    pub fn adc(&mut self, target: TargetRegister) {
+    pub fn adc(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target_is_r8hln8(&target) {
+            return Err(format_invalid_target_error(target));
+        }
+
         let value = self.get_register_value(&target) as u8;
         // add the accumulator
         let (mid_value, did_overflow_add) = self.registers.a.overflowing_add(value);
@@ -24,6 +31,7 @@ impl CPU {
         self.registers.f.half_carry = (self.registers.a & 0xF) as u16 + (value & 0xF) as u16 + self.registers.f.carry as u16 > 0xF;
         self.registers.f.carry = did_overflow_add || did_overflow_adc;
         self.registers.a = new_value;
+        Ok(())
     }
 
     /**
@@ -33,7 +41,11 @@ impl CPU {
      * | --------- | --------------------------------------------------------------------------------- |
      * | `target`  | The target data to add to the `A` register. Accepts `r8`, `HLAsPointer`, and `n8` |
      */
-    pub fn add(&mut self, target: TargetRegister) {
+    pub fn add(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target_is_r8hln8(&target) {
+            return Err(format_invalid_target_error(target))
+        }
+
         let value = self.get_register_value(&target) as u8;
         let (new_value, did_overflow) = self.registers.a.overflowing_add(value);
 
@@ -42,6 +54,7 @@ impl CPU {
         self.registers.f.half_carry = Self::did_half_carry(self.registers.a as usize, value as usize, 3, true);
         self.registers.f.carry = did_overflow;
         self.registers.a = new_value;
+        Ok(())
     }
 
     /**
@@ -51,8 +64,12 @@ impl CPU {
      * | --------- | ------------------------------------------------------------------------------ |
      * | `target`  | The target data to add to the `HL` register. Accepts `r16` and `SP` (TODO: SP) |
      */
-    pub fn addhl(&mut self, target: TargetRegister) {
-        let value = self.get_register_value(&target) as u16;
+    pub fn addhl(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target.is_contained_in(Box::new(R16)) {
+            return Err(format_invalid_target_error(target))
+        }
+
+        let value = self.get_register_value(&target);
         let (new_value, did_overflow) = self.registers.get_hl().overflowing_add(value);
 
         self.registers.f.zero = new_value == 0;
@@ -60,12 +77,16 @@ impl CPU {
         self.registers.f.half_carry = Self::did_half_carry(self.registers.get_hl() as usize, value as usize,11, true);
         self.registers.f.carry = did_overflow;
         self.registers.set_hl(new_value);
+        Ok(())
     }
 
     // TODO: implement
     // supported targets: e8
-    pub fn addsp(&mut self, target: TargetRegister) {
-        todo!("addsp not yet implemented");
+    pub fn addsp(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target.is_contained_in(Box::new([TargetRegister::E8(0)])) {
+            return Err(format_invalid_target_error(target))
+        }
+        todo!("addsp not yet implemented")
     }
 
     /**
@@ -75,11 +96,14 @@ impl CPU {
      * | --------- | -------------------------------------------------------------------------------------------- |
      * | `target`  | The target data to AND with the value in the `A` register. Accepts `r8`, `HLAsPointer`, `n8` |
      */
-    pub fn and(&mut self, target: TargetRegister) {
+    pub fn and(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target_is_r8hln8(&target) {
+            return Err(format_invalid_target_error(target))
+        }
         let value = self.get_register_value(&target) as u8;
         self.registers.a = self.registers.a & value;
 
-        // if matches!(target, TargetRegister::HLAsPointer) || matches!(target, TargetRegister::N8(_)) {
+        // if target.is_contained_in(Box::new([TargetRegister::HLAsPointer, TargetRegister::N8(0)])) {
         //     todo!("clock not yet implemented")
         // }
 
@@ -87,6 +111,7 @@ impl CPU {
         self.registers.f.subtract = false;
         self.registers.f.half_carry = true;
         self.registers.f.carry = false;
+        Ok(())
     }
 
     /**
@@ -97,12 +122,75 @@ impl CPU {
      * | `target`  | The target data to perform the test on. Accepts `r8`, `HLAsPointer` |
      * | `bit`     | A `u3` representing the bit index in the target to test.            |
      */
-    pub fn bit(&mut self, target: TargetRegister, bit: U3) {
+    pub fn bit(&mut self, target: TargetRegister, bit: U3) -> Result<(), String> {
+        if !target.is_contained_in(Box::new(R8)) && !target.is_contained_in(Box::new([TargetRegister::HLAsPointer])) {
+            return Err(format_invalid_target_error(target))
+        }
         let value = self.get_register_value(&target) as u8;
 
         self.registers.f.zero = value & bit.to_definition() == 0;
         self.registers.f.subtract = false;
         self.registers.f.half_carry = true;
+        Ok(())
+    }
+
+    /**
+     * Push the address of the next instruction to the stack, then execute an implicit JP n16.
+     *
+     * | Parameter | Explanation                                   |
+     * | --------- | --------------------------------------------- |
+     * | `target`  | The target address to jump to. Accepts `u16`. |
+     */
+    pub fn call(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target.is_contained_in(Box::new([TargetRegister::N16(0)])) {
+            return Err(format_invalid_target_error(target));
+        }
+
+        self.memory_bus.write_word_big_endian(self.stack_pointer, self.position_counter);
+        self.stack_pointer -= 2;
+
+        self.jp(target)
+    }
+
+    /**
+     * If the given condition code is true, push the address of the next instruction to the stack, then executes an implicit JP n16.
+     *
+     * | Parameter | Explanation                                                  |
+     * | --------- | ------------------------------------------------------------ |
+     * | `target` | The target address to jump to. Accepts `u16`.                 |
+     * | `condition_code` | The code of the condition to check in the f register. |
+     */
+    pub fn callcc(&mut self, target: TargetRegister, condition_code: CC) -> Result<(), String> {
+        if !self.registers.f.check_condition_code(condition_code) {
+            return Ok(());
+        }
+        self.call(target)
+    }
+
+    /**
+     * Invert the carry flag.
+     */
+    pub fn ccf(&mut self) -> Result<(), String> {
+        self.registers.f.carry = !self.registers.f.carry;
+        Ok(())
+    }
+
+    /**
+     * Jump instruction. Set the position counter to the target value.
+     *
+     * | Parameter | Explanation                                                  |
+     * | --------- | ------------------------------------------------------------ |
+     * | `target` | The target address to jump to. Accepts `u16`.                 |
+     */
+    pub fn jp(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target.is_contained_in(Box::new([TargetRegister::N16(0), TargetRegister::HLAsPointer])) {
+            return Err(format_invalid_target_error(target));
+        }
+
+        let value = self.get_register_value(&target);
+
+        self.position_counter = value;
+        Ok(())
     }
 
     /**
@@ -112,7 +200,11 @@ impl CPU {
      * | --------- | ------------------------------------------------------------------------------------ |
      * | `target`  | The target data to subtract from the `A` register. Accepts `r8`, `HLAsPointer`, `n8` |
      */
-    pub fn sub(&mut self, target: TargetRegister) {
+    pub fn sub(&mut self, target: TargetRegister) -> Result<(), String> {
+        if !target_is_r8hln8(&target) {
+            return Err(format_invalid_target_error(target))
+        }
+
         let value = self.get_register_value(&target) as u8;
         let (new_value, did_underflow) = self.registers.a.overflowing_sub(value);
 
@@ -121,6 +213,7 @@ impl CPU {
         self.registers.f.half_carry = Self::did_half_carry(self.registers.a as usize, value as usize, 3, false);
         self.registers.f.carry = did_underflow;
         self.registers.a = new_value;
+        Ok(())
     }
     //-------------------INSTRUCTION FUNCTIONALITY END-------------------
 
@@ -132,25 +225,25 @@ impl CPU {
      * | --------- | -------------------------------------------------------- |
      * | `target`  | A reference to the target data to retrieve a value from. |
      *
-     * Returns `isize`: The value stored in the target.
+     * Returns `u16`: The value stored in the target. Numerical typecasting in rust does not modify the byte value so they can all be handled as a u16 here and then cast to the type necessary in the relevant functions.
      */
-    fn get_register_value(&self, target: &TargetRegister) -> isize {
+    fn get_register_value(&self, target: &TargetRegister) -> u16 {
         match target {
-            TargetRegister::A => self.registers.a as isize,
-            TargetRegister::B => self.registers.b as isize,
-            TargetRegister::C => self.registers.c as isize,
-            TargetRegister::D => self.registers.d as isize,
-            TargetRegister::E => self.registers.e as isize,
-            TargetRegister::H => self.registers.h as isize,
-            TargetRegister::L => self.registers.l as isize,
-            TargetRegister::N8(value) => *value as isize,
-            TargetRegister::N16(value) => *value as isize,
-            TargetRegister::E8(value) => *value as isize,
-            TargetRegister::U3(value) => *value as isize,
-            TargetRegister::BC => self.registers.get_bc() as isize,
-            TargetRegister::DE => self.registers.get_de() as isize,
-            TargetRegister::HL => self.registers.get_hl() as isize,
-            TargetRegister::HLAsPointer => self.memory_bus.memory[self.registers.get_hl() as usize] as isize
+            TargetRegister::A => self.registers.a as u16,
+            TargetRegister::B => self.registers.b as u16,
+            TargetRegister::C => self.registers.c as u16,
+            TargetRegister::D => self.registers.d as u16,
+            TargetRegister::E => self.registers.e as u16,
+            TargetRegister::H => self.registers.h as u16,
+            TargetRegister::L => self.registers.l as u16,
+            TargetRegister::N8(value) => *value as u16,
+            TargetRegister::N16(value) => *value as u16,
+            TargetRegister::E8(value) => *value as u16,
+            TargetRegister::U3(value) => *value as u16,
+            TargetRegister::BC => self.registers.get_bc(),
+            TargetRegister::DE => self.registers.get_de(),
+            TargetRegister::HL => self.registers.get_hl(),
+            TargetRegister::HLAsPointer => self.memory_bus.memory[self.registers.get_hl() as usize] as u16,
         }
     }
 
@@ -163,8 +256,16 @@ impl CPU {
             (a & mask) < (b & mask)
         }
     }
-    //---------------------HELPER FUNCTIONS END-------------------------
 }
+
+fn target_is_r8hln8(target: &TargetRegister) -> bool {
+    target.is_contained_in(Box::new([TargetRegister::A, TargetRegister::B, TargetRegister::C, TargetRegister::D, TargetRegister::E, TargetRegister::H, TargetRegister::L, TargetRegister::HLAsPointer, TargetRegister::N8(0)]))
+}
+
+fn format_invalid_target_error(target: TargetRegister) -> String {
+    format!("Invalid target register: {target:?}")
+}
+//---------------------HELPER FUNCTIONS END-------------------------
 
 #[cfg(test)]
 mod tests {
@@ -304,9 +405,9 @@ mod tests {
     fn test_addhl() {
         let mut cpu = CPU::default();
         cpu.registers.set_hl(65535);
-        cpu.registers.b = 255;
+        cpu.registers.set_bc(255);
 
-        cpu.execute(Instruction::ADDHL(TargetRegister::B));
+        cpu.execute(Instruction::ADDHL(TargetRegister::BC));
 
         assert_eq!(cpu.registers.get_hl(), 254);
         assert_eq!(cpu.registers.f.zero, false);
