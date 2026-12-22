@@ -31,7 +31,7 @@ impl TargetRegister {
  */
 pub struct CPU {
     pub registers: Registers,
-    pub position_counter: u16,
+    pub program_counter: u16,
     pub stack_pointer: u16,
     pub memory_bus: MemoryBus,
 }
@@ -40,7 +40,7 @@ impl Default for CPU {
     fn default() -> Self {
         CPU {
             registers: Default::default(),
-            position_counter: Default::default(),
+            program_counter: Default::default(),
             stack_pointer: Default::default(),
             memory_bus: MemoryBus::default(),
         }

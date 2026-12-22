@@ -116,7 +116,7 @@ impl CPU {
      * | `target`  | The target address to jump to. Accepts `u16`. |
      */
     pub fn call(&mut self, target: TargetRegister) {
-        self.memory_bus.write_word_big_endian(self.stack_pointer, self.position_counter);
+        self.memory_bus.write_word_big_endian(self.stack_pointer, self.program_counter);
         self.stack_pointer -= 2;
 
         self.jp(target)
@@ -151,7 +151,7 @@ impl CPU {
     pub fn jp(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target);
 
-        self.position_counter = value;
+        self.program_counter = value;
     }
 
     /**
