@@ -1,9 +1,9 @@
-use std::mem::discriminant;
 use crate::datatypes::{U3, CC};
 use super::cpu::{TargetRegister, CPU};
 
-const R8: [TargetRegister; 7] = [TargetRegister::A, TargetRegister::B, TargetRegister::C, TargetRegister::D, TargetRegister::E, TargetRegister::H, TargetRegister::L];
-const R16: [TargetRegister; 3] = [TargetRegister::BC, TargetRegister::DE, TargetRegister::HL];
+const HALF_CARRY_LOWER_BYTE: u8 = 4;
+const HALF_CARRY_UPPER_BYTE: u8 = 12;
+
 impl CPU {
     //-------------------INSTRUCTION FUNCTIONALITY START-------------------
     /**
@@ -13,11 +13,7 @@ impl CPU {
      * | --------- | ----------------------------------------------------------------------------- |
      * | `target`  | The target data to add to the `A` register. Accepts `r8`, `HLAsPointer`, `n8` |
      */
-    pub fn adc(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target_is_r8hln8(&target) {
-            return Err(format_invalid_target_error(target));
-        }
-
+    pub fn adc(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target) as u8;
         // add the accumulator
         let (mid_value, did_overflow_add) = self.registers.a.overflowing_add(value);
@@ -31,7 +27,6 @@ impl CPU {
         self.registers.f.half_carry = (self.registers.a & 0xF) as u16 + (value & 0xF) as u16 + self.registers.f.carry as u16 > 0xF;
         self.registers.f.carry = did_overflow_add || did_overflow_adc;
         self.registers.a = new_value;
-        Ok(())
     }
 
     /**
@@ -41,20 +36,15 @@ impl CPU {
      * | --------- | --------------------------------------------------------------------------------- |
      * | `target`  | The target data to add to the `A` register. Accepts `r8`, `HLAsPointer`, and `n8` |
      */
-    pub fn add(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target_is_r8hln8(&target) {
-            return Err(format_invalid_target_error(target))
-        }
-
+    pub fn add(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target) as u8;
         let (new_value, did_overflow) = self.registers.a.overflowing_add(value);
 
         self.registers.f.zero = new_value == 0;
         self.registers.f.subtract = false;
-        self.registers.f.half_carry = Self::did_half_carry(self.registers.a as usize, value as usize, 3, true);
+        self.registers.f.half_carry = Self::did_half_carry(self.registers.a as usize, value as usize, HALF_CARRY_LOWER_BYTE, true);
         self.registers.f.carry = did_overflow;
         self.registers.a = new_value;
-        Ok(())
     }
 
     /**
@@ -64,28 +54,20 @@ impl CPU {
      * | --------- | ------------------------------------------------------------------------------ |
      * | `target`  | The target data to add to the `HL` register. Accepts `r16` and `SP` (TODO: SP) |
      */
-    pub fn addhl(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target.is_contained_in(Box::new(R16)) {
-            return Err(format_invalid_target_error(target))
-        }
-
+    pub fn addhl(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target);
         let (new_value, did_overflow) = self.registers.get_hl().overflowing_add(value);
 
         self.registers.f.zero = new_value == 0;
         self.registers.f.subtract = false;
-        self.registers.f.half_carry = Self::did_half_carry(self.registers.get_hl() as usize, value as usize,11, true);
+        self.registers.f.half_carry = Self::did_half_carry(self.registers.get_hl() as usize, value as usize, HALF_CARRY_UPPER_BYTE, true);
         self.registers.f.carry = did_overflow;
         self.registers.set_hl(new_value);
-        Ok(())
     }
 
     // TODO: implement
     // supported targets: e8
-    pub fn addsp(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target.is_contained_in(Box::new([TargetRegister::E8(0)])) {
-            return Err(format_invalid_target_error(target))
-        }
+    pub fn addsp(&mut self, target: TargetRegister) {
         todo!("addsp not yet implemented")
     }
 
@@ -96,22 +78,18 @@ impl CPU {
      * | --------- | -------------------------------------------------------------------------------------------- |
      * | `target`  | The target data to AND with the value in the `A` register. Accepts `r8`, `HLAsPointer`, `n8` |
      */
-    pub fn and(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target_is_r8hln8(&target) {
-            return Err(format_invalid_target_error(target))
-        }
+    pub fn and(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target) as u8;
         self.registers.a = self.registers.a & value;
 
-        // if target.is_contained_in(Box::new([TargetRegister::HLAsPointer, TargetRegister::N8(0)])) {
-        //     todo!("clock not yet implemented")
-        // }
+        if target.is_contained_in(Vec::from([TargetRegister::HLAsPointer, TargetRegister::N8(0)])) {
+             todo!("clock not yet implemented")
+        }
 
         self.registers.f.zero = value == 0;
         self.registers.f.subtract = false;
         self.registers.f.half_carry = true;
         self.registers.f.carry = false;
-        Ok(())
     }
 
     /**
@@ -122,16 +100,12 @@ impl CPU {
      * | `target`  | The target data to perform the test on. Accepts `r8`, `HLAsPointer` |
      * | `bit`     | A `u3` representing the bit index in the target to test.            |
      */
-    pub fn bit(&mut self, target: TargetRegister, bit: U3) -> Result<(), String> {
-        if !target.is_contained_in(Box::new(R8)) && !target.is_contained_in(Box::new([TargetRegister::HLAsPointer])) {
-            return Err(format_invalid_target_error(target))
-        }
+    pub fn bit(&mut self, target: TargetRegister, bit: U3) {
         let value = self.get_register_value(&target) as u8;
 
         self.registers.f.zero = value & bit.to_definition() == 0;
         self.registers.f.subtract = false;
         self.registers.f.half_carry = true;
-        Ok(())
     }
 
     /**
@@ -141,11 +115,7 @@ impl CPU {
      * | --------- | --------------------------------------------- |
      * | `target`  | The target address to jump to. Accepts `u16`. |
      */
-    pub fn call(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target.is_contained_in(Box::new([TargetRegister::N16(0)])) {
-            return Err(format_invalid_target_error(target));
-        }
-
+    pub fn call(&mut self, target: TargetRegister) {
         self.memory_bus.write_word_big_endian(self.stack_pointer, self.position_counter);
         self.stack_pointer -= 2;
 
@@ -160,19 +130,15 @@ impl CPU {
      * | `target` | The target address to jump to. Accepts `u16`.                 |
      * | `condition_code` | The code of the condition to check in the f register. |
      */
-    pub fn callcc(&mut self, target: TargetRegister, condition_code: CC) -> Result<(), String> {
-        if !self.registers.f.check_condition_code(condition_code) {
-            return Ok(());
-        }
+    pub fn callcc(&mut self, target: TargetRegister, condition_code: CC) {
         self.call(target)
     }
 
     /**
      * Invert the carry flag.
      */
-    pub fn ccf(&mut self) -> Result<(), String> {
+    pub fn ccf(&mut self) {
         self.registers.f.carry = !self.registers.f.carry;
-        Ok(())
     }
 
     /**
@@ -182,15 +148,10 @@ impl CPU {
      * | --------- | ------------------------------------------------------------ |
      * | `target` | The target address to jump to. Accepts `u16`.                 |
      */
-    pub fn jp(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target.is_contained_in(Box::new([TargetRegister::N16(0), TargetRegister::HLAsPointer])) {
-            return Err(format_invalid_target_error(target));
-        }
-
+    pub fn jp(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target);
 
         self.position_counter = value;
-        Ok(())
     }
 
     /**
@@ -200,20 +161,15 @@ impl CPU {
      * | --------- | ------------------------------------------------------------------------------------ |
      * | `target`  | The target data to subtract from the `A` register. Accepts `r8`, `HLAsPointer`, `n8` |
      */
-    pub fn sub(&mut self, target: TargetRegister) -> Result<(), String> {
-        if !target_is_r8hln8(&target) {
-            return Err(format_invalid_target_error(target))
-        }
-
+    pub fn sub(&mut self, target: TargetRegister) {
         let value = self.get_register_value(&target) as u8;
         let (new_value, did_underflow) = self.registers.a.overflowing_sub(value);
 
         self.registers.f.zero = new_value == 0;
         self.registers.f.subtract = true;
-        self.registers.f.half_carry = Self::did_half_carry(self.registers.a as usize, value as usize, 3, false);
+        self.registers.f.half_carry = Self::did_half_carry(self.registers.a as usize, value as usize, HALF_CARRY_LOWER_BYTE, false);
         self.registers.f.carry = did_underflow;
         self.registers.a = new_value;
-        Ok(())
     }
     //-------------------INSTRUCTION FUNCTIONALITY END-------------------
 
@@ -257,20 +213,13 @@ impl CPU {
         }
     }
 }
-
-fn target_is_r8hln8(target: &TargetRegister) -> bool {
-    target.is_contained_in(Box::new([TargetRegister::A, TargetRegister::B, TargetRegister::C, TargetRegister::D, TargetRegister::E, TargetRegister::H, TargetRegister::L, TargetRegister::HLAsPointer, TargetRegister::N8(0)]))
-}
-
-fn format_invalid_target_error(target: TargetRegister) -> String {
-    format!("Invalid target register: {target:?}")
-}
 //---------------------HELPER FUNCTIONS END-------------------------
 
 #[cfg(test)]
 mod tests {
     use crate::datatypes::U3;
     use crate::hardware::cpu::*;
+    use crate::hardware::instructions::{HALF_CARRY_UPPER_BYTE, HALF_CARRY_LOWER_BYTE};
 
     //---------------ADC START---------------
     #[test]
@@ -562,25 +511,25 @@ mod tests {
     #[test]
     fn test_did_half_carry() {
         // u8 half-carry: bit 3 -> bit 4
-        assert!(CPU::did_half_carry(0b0000_1111, 0b0000_0001, 4, true));
-        assert!(CPU::did_half_carry(0b0000_1000, 0b0000_1000, 4, true));
-        assert!(!CPU::did_half_carry(0b0000_0111, 0b0000_0001, 4, true));
-        assert!(!CPU::did_half_carry(0b0000_0010, 0b0000_0011, 4, true));
+        assert!(CPU::did_half_carry(0b0000_1111, 0b0000_0001, HALF_CARRY_LOWER_BYTE, true));
+        assert!(CPU::did_half_carry(0b0000_1000, 0b0000_1000, HALF_CARRY_LOWER_BYTE, true));
+        assert!(!CPU::did_half_carry(0b0000_0111, 0b0000_0001, HALF_CARRY_LOWER_BYTE, true));
+        assert!(!CPU::did_half_carry(0b0000_0010, 0b0000_0011, HALF_CARRY_LOWER_BYTE, true));
 
         // u8 half-borrow: bit 4 -> bit 3
-        assert!(CPU::did_half_carry(0b0001_0000, 0b0000_0001, 4, false));
-        assert!(CPU::did_half_carry(0b0010_0000, 0b0000_0001, 4, false));
-        assert!(!CPU::did_half_carry(0b0001_0101, 0b0000_0011, 4, false));
-        assert!(!CPU::did_half_carry(0b0000_0011, 0b0000_0010, 4, false));
+        assert!(CPU::did_half_carry(0b0001_0000, 0b0000_0001, HALF_CARRY_LOWER_BYTE, false));
+        assert!(CPU::did_half_carry(0b0010_0000, 0b0000_0001, HALF_CARRY_LOWER_BYTE, false));
+        assert!(!CPU::did_half_carry(0b0001_0101, 0b0000_0011, HALF_CARRY_LOWER_BYTE, false));
+        assert!(!CPU::did_half_carry(0b0000_0011, 0b0000_0010, HALF_CARRY_LOWER_BYTE, false));
 
         // ADD HL, rr half-carry: bit 11 -> bit 12
-        assert!(CPU::did_half_carry(0b0000_1111_1111_1111, 0b0000_0000_0000_0001, 12, true));
-        assert!(CPU::did_half_carry(0b0000_1000_0000_0000, 0b0000_1000_0000_0000, 12, true));
-        assert!(!CPU::did_half_carry(0b0000_0111_1111_1111, 0b0000_0000_0000_0001, 12, true));
+        assert!(CPU::did_half_carry(0b0000_1111_1111_1111, 0b0000_0000_0000_0001, HALF_CARRY_UPPER_BYTE, true));
+        assert!(CPU::did_half_carry(0b0000_1000_0000_0000, 0b0000_1000_0000_0000, HALF_CARRY_UPPER_BYTE, true));
+        assert!(!CPU::did_half_carry(0b0000_0111_1111_1111, 0b0000_0000_0000_0001, HALF_CARRY_UPPER_BYTE, true));
 
         // 16-bit subtraction half-borrow at bit 12
-        assert!(CPU::did_half_carry(0b0001_0000_0000_0000, 0b0000_0000_0000_0001, 12, false));
-        assert!(!CPU::did_half_carry(0b0001_0000_0000_0101, 0b0000_0000_0000_0011, 12, false));
-        assert!(!CPU::did_half_carry(0b0000_0000_0000_0011, 0b0000_0000_0000_0010, 12, false));
+        assert!(CPU::did_half_carry(0b0001_0000_0000_0000, 0b0000_0000_0000_0001, HALF_CARRY_UPPER_BYTE, false));
+        assert!(!CPU::did_half_carry(0b0001_0000_0000_0101, 0b0000_0000_0000_0011, HALF_CARRY_UPPER_BYTE, false));
+        assert!(!CPU::did_half_carry(0b0000_0000_0000_0011, 0b0000_0000_0000_0010, HALF_CARRY_UPPER_BYTE, false));
     }
 }

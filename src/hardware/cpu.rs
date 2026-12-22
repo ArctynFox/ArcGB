@@ -19,7 +19,7 @@ impl TargetRegister {
      * | --------- | --------------------------------------------------------------- |
      * | `tr_set`  | The set of `TargetRegister` variants to check against as a box. |
      */
-    pub fn is_contained_in(&self, tr_set: Box<[TargetRegister]>) -> bool {
+    pub fn is_contained_in(&self, tr_set: Vec<TargetRegister>) -> bool {
         tr_set.iter().any(|tr| {
             discriminant(tr) == discriminant(self)
         })
@@ -73,28 +73,27 @@ impl CPU {
      * | `instruction` | The instruction to execute along with its necessary parameters. |
      */
     pub fn execute(&mut self, instruction: Instruction) {
-        let result: Result<(), String> = match &instruction {
+        match instruction {
             // accepts any target r8 register or n8 or HL address
-            Instruction::ADC(target) => self.adc(*target),
+            Instruction::ADC(target) => self.adc(target),
             // accepts any target r8 register or n8 or HL address
-            Instruction::ADD(target) => self.add(*target),
+            Instruction::ADD(target) => self.add(target),
             // accepts any target r16 register or SP (TODO: SP functionality)
-            Instruction::ADDHL(target) => self.addhl(*target),
+            Instruction::ADDHL(target) => self.addhl(target),
             // accepts any target r8 register or HL address or n8
-            Instruction::AND(target) => self.and(*target),
+            Instruction::AND(target) => self.and(target),
             // accepts any target r8 register or HL address and u3
-            Instruction::BIT(target, bit)  => self.bit(*target, *bit),
+            Instruction::BIT(target, bit)  => self.bit(target, bit),
             // accepts any target r16 register
-            Instruction::CALL(target) => self.call(*target),
+            Instruction::CALL(target) => self.call(target),
             // accepts any target r16 register and condition code
-            Instruction::CALLCC(target, cc) => self.callcc(*target, *cc),
+            Instruction::CALLCC(target, cc) => self.callcc(target, cc),
             Instruction::CCF() => self.ccf(),
             // accepts any n16
-            Instruction::JP(target) => self.jp(*target),
+            Instruction::JP(target) => self.jp(target),
             // accepts any target r8 register or n8 or HL address
-            Instruction::SUB(target) => self.sub(*target),
+            Instruction::SUB(target) => self.sub(target),
         };
-        result.expect(&*format!("Failed to execute instruction: {instruction:?}"));
     }
 }
 
@@ -104,7 +103,7 @@ mod tests {
 
     #[test]
     fn test_is_contained_in() {
-        assert!(!TargetRegister::A.is_contained_in(Box::new([])));
-        assert!(TargetRegister::A.is_contained_in(Box::new([TargetRegister::A])));
+        assert!(!TargetRegister::A.is_contained_in(Vec::new()));
+        assert!(TargetRegister::A.is_contained_in(Vec::from([TargetRegister::A])));
     }
 }
