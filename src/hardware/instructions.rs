@@ -82,9 +82,9 @@ impl CPU {
         let value = self.get_register_value(&target) as u8;
         self.registers.a = self.registers.a & value;
 
-        if target.is_contained_in(Vec::from([TargetRegister::HLAsPointer, TargetRegister::N8(0)])) {
-             todo!("clock not yet implemented")
-        }
+        //if target.is_contained_in(Vec::from([TargetRegister::HLAsPointer, TargetRegister::N8(0)])) {
+        //     todo!("clock not yet implemented")
+        //}
 
         self.registers.f.zero = value == 0;
         self.registers.f.subtract = false;
